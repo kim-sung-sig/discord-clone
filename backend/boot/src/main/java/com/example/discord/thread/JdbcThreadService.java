@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.springframework.transaction.annotation.Transactional;
+
 class JdbcThreadService implements ThreadService {
     private final DataSource dataSource;
     private final Clock clock;
@@ -50,22 +52,35 @@ class JdbcThreadService implements ThreadService {
         } catch (SQLException exception) { throw new IllegalStateException("failed to create forum tag", exception); }
     }
 
+    @Transactional
     public ForumPost createForumPost(CreateForumPostCommand command) {
         Objects.requireNonNull(command, "command must not be null");
         require(command.guildId(), "guildId must not be null"); require(command.forumChannelId(), "forumChannelId must not be null"); require(command.authorId(), "authorId must not be null");
         if (command.tagIds() == null || command.tagIds().isEmpty()) throw new IllegalArgumentException("forum post requires at least one allowed tag");
         try (Connection connection = dataSource.getConnection()) {
-            connection.setAutoCommit(false);
-            try {
-                for (UUID tagId : command.tagIds()) if (!allowedTag(connection, tagId, command.guildId(), command.forumChannelId())) throw new IllegalArgumentException("forum post requires allowed tag");
-                ThreadChannel thread = createThread(connection, new CreateThreadCommand(command.guildId(), command.forumChannelId(), command.authorId(), command.title(), ThreadType.PUBLIC, command.autoArchiveMinutes()));
-                try (PreparedStatement statement = connection.prepareStatement("INSERT INTO thread_post_tags (thread_id, tag_id) VALUES (?, ?)")) {
-                    for (UUID tagId : command.tagIds()) { statement.setObject(1, thread.id()); statement.setObject(2, tagId); statement.addBatch(); }
-                    statement.executeBatch();
+            for (UUID tagId : command.tagIds()) {
+                if (!allowedTag(connection, tagId, command.guildId(), command.forumChannelId())) {
+                    throw new IllegalArgumentException("forum post requires allowed tag");
                 }
-                connection.commit(); return new ForumPost(thread, command.tagIds());
-            } catch (SQLException | RuntimeException exception) { connection.rollback(); throw exception; }
-        } catch (SQLException exception) { throw new IllegalStateException("failed to create forum post", exception); }
+            }
+            ThreadChannel thread = createThread(connection, new CreateThreadCommand(
+                command.guildId(), command.forumChannelId(), command.authorId(), command.title(), ThreadType.PUBLIC,
+                command.autoArchiveMinutes()
+            ));
+            try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT INTO thread_post_tags (thread_id, tag_id) VALUES (?, ?)"
+            )) {
+                for (UUID tagId : command.tagIds()) {
+                    statement.setObject(1, thread.id());
+                    statement.setObject(2, tagId);
+                    statement.addBatch();
+                }
+                statement.executeBatch();
+            }
+            return new ForumPost(thread, command.tagIds());
+        } catch (SQLException exception) {
+            throw new IllegalStateException("failed to create forum post", exception);
+        }
     }
 
     public ThreadWriteReceipt write(ThreadWriteCommand command) {

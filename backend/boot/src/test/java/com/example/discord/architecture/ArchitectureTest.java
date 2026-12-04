@@ -33,7 +33,6 @@ class ArchitectureTest {
         Map.entry("boot/src/main/java/com/example/discord/notification/JdbcNotificationInboxService.java", 3L),
         Map.entry("boot/src/main/java/com/example/discord/presence/JdbcChannelReadService.java", 3L),
         Map.entry("boot/src/main/java/com/example/discord/social/JdbcDirectMessageService.java", 6L),
-        Map.entry("boot/src/main/java/com/example/discord/thread/JdbcThreadService.java", 3L),
         Map.entry("services/identity/src/main/java/com/example/discord/identityservice/JdbcTotpStore.java", 3L)
     );
 
