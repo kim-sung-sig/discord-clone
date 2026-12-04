@@ -2,7 +2,7 @@
 
 ## 승인과 상태
 
-- 상태: 0단계 구현 완료(게이트 활성화와 DB 이름, 테스트 순서 의존 수정), 변경분 독립 재검토와 PR 병합 승인 대기
+- 상태: 0단계 병합 완료(PR #28). 1단계 트랜잭션 기반 구현, 독립 리뷰 대기.
 - 승인 근거: 2026-11-28 사용자 결정과 [T230 아키텍처 방향 ADR](../../02-design/features/T230-architecture-direction.adr.md).
 - 목표: 수동 트랜잭션을 걷어내고 기존 원자성, 잠금, 실패 처리 의미를 유지한다.
 
@@ -61,6 +61,34 @@
 - 기존 연결 헬퍼도 같은 트랜잭션에 참여하도록 `TransactionAwareDataSourceProxy` 또는 `JdbcClient`/`DataSourceUtils`를 검토한다.
 - 쓰기 도중 실패를 유도하고 일부만 커밋되는 일이 없는지 PostgreSQL에서 확인할 롤백 테스트 틀을 만든다.
 - adapter에서 `setAutoCommit`, `commit()`, `rollback()` 호출을 금지하는 가드 테스트를 둔다. 기존 수동 트랜잭션 클래스는 예외 목록에 두고 전환할 때마다 제거한다.
+
+#### 1단계 구현 기준
+
+- 기존 PostgreSQL 구성의 Hikari 풀과 `DataSourceTransactionManager`를 재사용한다. 실제 `DiscordApplication`의 `postgres` 프로필에서는 Spring Boot의 `TransactionAutoConfiguration`이 트랜잭션 프록시를 활성화한다.
+- 기존 JDBC 헬퍼는 전환한 어댑터에만 `TransactionAwareDataSourceProxy`로 같은 풀을 전달해 참여시킨다. 풀 자체는 `JdbcTemplate`, Flyway, 기존 수동 어댑터에 그대로 사용한다.
+- `PostgresPoolIntegrationTest`는 일회용 PostgreSQL 17에서 실제 Boot 애플리케이션을 띄워 자동 구성 조건과 권한 프로젝션 빈의 트랜잭션 프록시를 확인한다. Spring이 주입한 테스트 빈에서 `JdbcTemplate`과 transaction-aware 직접 JDBC로 각각 쓰고 두 행을 확인한 뒤 checked 예외를 던진다. 별도의 물리 연결에서 두 행이 사라졌는지 확인한다. 기존 Hikari 수명 테스트는 유지한다.
+- `ArchitectureTest`는 boot와 services의 운영 Java 소스에서 수동 JDBC 트랜잭션 호출 형태를 정규식으로 찾아 파일별 개수를 기존 13개 파일의 기준값과 정확히 비교한다. 주석과 문자열도 집계할 수 있고, 호출 대상의 타입이나 호출 위치를 해석하지 않으므로 같은 파일에서 집계 수를 유지하며 호출을 옮기는 변경은 탐지하지 못한다. 전환분에 맞춰 기준값을 줄인다.
+- HTTP·도메인·운영 어댑터 동작 변경은 2단계부터 진행한다.
+
+```mermaid
+flowchart LR
+    Caller --> Proxy["Spring 트랜잭션 프록시"]
+    Proxy --> Manager["DataSourceTransactionManager"]
+    Proxy --> Adapter
+    Adapter --> JdbcTemplate
+    Adapter --> ConnectionProxy["TransactionAwareDataSourceProxy"]
+    Manager --> Pool["HikariDataSource"]
+    JdbcTemplate --> Pool
+    ConnectionProxy --> Pool
+```
+
+검증은 `DISCORD_RUN_POSTGRES_TESTS=true ./gradlew :backend:boot:test --tests "*.PostgresPoolIntegrationTest" --tests "*.ArchitectureTest"`, 전체 백엔드 테스트, `npm run lint:backend`를 사용한다.
+
+초기 RED는 `PostgresPersistenceConfiguration`만 등록한 좁은 컨텍스트에서 재현됐다. 이 컨텍스트에는 Boot 자동 구성이 빠져 있어, 애너테이션 제거 후 두 행이 남았다는 결과를 실제 애플리케이션에 적용할 수 없다.
+
+실제 `DiscordApplication`을 격리 PostgreSQL 17.11에서 비교한 결과, 명시적 애너테이션이 있는 후보와 없는 기준 모두 기동했고 각 1개 테스트가 통과했다(건너뜀 0개). 양쪽 모두 `postgresTransactionManager`와 CGLIB 트랜잭션 프록시를 사용했고, 권한 프로젝션 빈에도 트랜잭션 어드바이스가 적용됐다. checked 예외 직전에는 두 행이 보였고 예외 후 별도 연결에서는 양쪽 모두 0행이었다. 후보에서는 명시적 설정이 우선했고 기준에서는 Boot의 CGLIB 트랜잭션 자동 구성이 활성화됐으므로 중복 애너테이션을 제거한다.
+
+제거 후 격리 PostgreSQL 17.11에서 집중 테스트 6개가 모두 통과했다. PostgreSQL 테스트를 활성화한 전체 백엔드 회귀 결과는 686개 중 실행·통과 663개, 건너뜀 23개, 실패 0개다. 건너뛴 23개는 별도 활성화가 필요한 Kafka·Redis 연동과 메시지 파이프라인 장애 테스트다. `checkstyleMain`과 `checkstyleTest`도 통과했다.
 
 ### 2단계. 스레드 저장소 파일럿
 
