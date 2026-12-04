@@ -94,10 +94,13 @@ class PostgresThreadServiceTest {
     }
 
     @Test
-    void commitsForumPostAndTagLinkTogether() {
+    void commitsForumPostAndTagLinkTogetherAndArchivesOnSchedule() {
         ForumTag tag = threadService.createForumTag(GUILD_ID, FORUM_CHANNEL_ID, "help");
 
-        ForumPost post = threadService.createForumPost(forumPost(List.of(tag.id())));
+        int autoArchiveMinutes = 37;
+        ForumPost post = threadService.createForumPost(new CreateForumPostCommand(
+            GUILD_ID, FORUM_CHANNEL_ID, AUTHOR_ID, "tagged question", List.of(tag.id()), autoArchiveMinutes
+        ));
 
         assertThat(post.tagIds()).containsExactly(tag.id());
         assertThat(jdbc.queryForList(
@@ -106,6 +109,16 @@ class PostgresThreadServiceTest {
         assertThat(jdbc.queryForList(
             "select tag_id from thread_post_tags where thread_id = ?", UUID.class, post.thread().id()
         )).containsExactly(tag.id());
+
+        ThreadChannel persisted = threadService.thread(GUILD_ID, post.thread().id());
+        assertThat(persisted.autoArchiveMinutes()).isEqualTo(autoArchiveMinutes);
+        assertThat(persisted.type()).isEqualTo(ThreadType.PUBLIC);
+        assertThat(persisted.archived()).isFalse();
+
+        Instant expiresAt = persisted.lastActivityAt().plus(Duration.ofMinutes(autoArchiveMinutes));
+        JdbcThreadService expirationService = new JdbcThreadService(dataSource, Clock.fixed(expiresAt, ZoneOffset.UTC));
+        expirationService.archiveExpired();
+        assertThat(threadService.thread(GUILD_ID, persisted.id()).archived()).isTrue();
     }
 
     @Test
