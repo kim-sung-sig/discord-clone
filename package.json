@@ -25,6 +25,7 @@
     "npm": ">=10.0.0"
   },
   "devDependencies": {
+    "@discord-clone/node-pre-gyp-tar": "file:vendor/ci-dependency-patches/node-pre-gyp-tar",
     "@eslint/js": "^9.39.1",
     "braces": "file:vendor/ci-dependency-patches/braces",
     "cac": "6.7.14",
@@ -39,6 +40,9 @@
     "vue-eslint-parser": "^10.2.0"
   },
   "overrides": {
+    "@mapbox/node-pre-gyp": {
+      "tar": "$@discord-clone/node-pre-gyp-tar"
+    },
     "@scalar/json-magic": {
       "undici": "7.30.1"
     }
