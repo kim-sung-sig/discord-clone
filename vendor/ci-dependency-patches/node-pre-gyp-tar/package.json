@@ -1,0 +1,10 @@
+{
+  "name": "@discord-clone/node-pre-gyp-tar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "tar 8 compatibility for @mapbox/node-pre-gyp",
+  "main": "index.cjs",
+  "dependencies": {
+    "tar": "8.1.2"
+  }
+}
