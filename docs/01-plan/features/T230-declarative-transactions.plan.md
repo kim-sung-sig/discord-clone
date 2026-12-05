@@ -2,7 +2,7 @@
 
 ## 승인과 상태
 
-- 상태: 0단계 병합 완료(PR #28). 1단계 트랜잭션 기반 구현, 독립 리뷰 대기.
+- 상태: 0단계와 1단계 병합 완료(PR #28, #30). 2단계 Thread 파일럿 구현.
 - 승인 근거: 2026-11-28 사용자 결정과 [T230 아키텍처 방향 ADR](../../02-design/features/T230-architecture-direction.adr.md).
 - 목표: 수동 트랜잭션을 걷어내고 기존 원자성, 잠금, 실패 처리 의미를 유지한다.
 
@@ -94,7 +94,13 @@ flowchart LR
 
 `JdbcThreadService`의 수동 트랜잭션 1곳을 전환한다. 명시적 행 잠금이 없는 경로에서 연결 참여, 롤백, 기존 PostgreSQL 계약을 확인한 뒤 이후 전환 방식을 확정한다.
 
-기존 `PostgresThreadServiceTest.java`의 48행과 73행은 `new JdbcThreadService(...)`로 Spring 프록시를 우회한다. 파일럿 완료 조건은 Spring 컨텍스트가 주입한 `ThreadService` 빈을 호출해 첫 번째 쓰기 이후 실패를 유도하고, PostgreSQL에서 두 쓰기의 변경분이 모두 롤백됐는지 확인하는 것이다.
+#### 2단계 구현 및 검증 범위
+
+- `ThreadConfiguration`은 기존 PostgreSQL 풀을 `TransactionAwareDataSourceProxy`로 감싸 `JdbcThreadService`에 주입한다. `createForumPost`가 선언적 경계를 맡으며, 태그 검증·Thread 삽입·태그 연결 배치가 같은 JDBC 연결을 사용한다. SQL 예외는 기존 `IllegalStateException`으로 전달되어 롤백을 일으킨다.
+- `PostgresThreadServiceTest`는 Spring이 주입한 `ThreadService`로 정상 커밋과 설정된 시각의 자동 보관, 범위 밖 태그 거절, 중복 태그 배치 실패 이후 롤백, 외부 Spring 트랜잭션 참여를 확인한다. 종료 후 Hikari 풀을 거치지 않는 별도 물리 연결로 두 테이블을 조회한다. `ThreadControllerTest`는 기존 HTTP 계약을 검증하며 `ArchitectureTest`의 수동 호출 예외에서 파일럿 어댑터를 뺀다.
+- 변경하는 Java 파일은 모두 `:backend:boot` 소속이다. 운영 변경은 `thread` 패키지의 서비스와 빈 설정에 모였고 테스트는 같은 기능 패키지와 공통 아키텍처 가드에 있다. 이 파일럿 결과만으로 모듈 배치나 저장 도구를 결정할 근거는 충분하지 않다.
+
+로컬 RED에서 외부 Spring 롤백 뒤 Thread 행이 남았다. 전환 후 집중 테스트 14개와 Checkstyle이 통과했고, 격리 PostgreSQL 17에서 `./gradlew test --rerun-tasks --continue`로 다시 실행한 전체 백엔드 테스트 689개 중 666개 통과, 23개 건너뜀, 실패 0개를 확인했다.
 
 ### 3단계. 묶음 전환
 
