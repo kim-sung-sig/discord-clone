@@ -3,6 +3,7 @@ package com.example.discord.thread;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -12,13 +13,13 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
-import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,7 +34,7 @@ class PostgresThreadServiceTest {
     private static final UUID AUTHOR_ID = UUID.fromString("00000000-0000-0000-0000-000000000104");
 
     @Autowired
-    private DataSource dataSource;
+    private HikariDataSource dataSource;
 
     @Autowired
     private ThreadService threadService;
@@ -151,10 +152,13 @@ class PostgresThreadServiceTest {
     }
 
     private void assertForumPostAbsent(UUID tagId) {
-        assertThat(jdbc.queryForList(
+        var observer = new JdbcTemplate(new DriverManagerDataSource(
+            dataSource.getJdbcUrl(), dataSource.getUsername(), dataSource.getPassword()
+        ));
+        assertThat(observer.queryForList(
             "select id from threads where parent_channel_id = ?", UUID.class, FORUM_CHANNEL_ID
         )).isEmpty();
-        assertThat(jdbc.queryForList(
+        assertThat(observer.queryForList(
             "select thread_id from thread_post_tags where tag_id = ?", UUID.class, tagId
         )).isEmpty();
     }
